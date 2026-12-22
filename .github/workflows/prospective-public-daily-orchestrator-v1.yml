@@ -158,6 +158,22 @@ jobs:
             exit 0
           fi
 
+          # Exact same-session, same-main-SHA STAR50 anchor mismatch is a
+          # deterministic reference blocker. Do not dispatch it repeatedly.
+          # A new SHA or session permits a new attempt; missing logs and other
+          # failures retain existing retry behavior. Never skip source capture.
+          if MAIN_SHA="$(gh api "repos/$GITHUB_REPOSITORY/git/ref/heads/main" --jq '.object.sha')" &&
+             FAILURES="$(gh run list --workflow publish-market-bundle.yml --branch main --status failure --limit 10 --json databaseId,headSha)"; then
+            while IFS= read -r RUN_ID; do
+              [ -n "$RUN_ID" ] || continue
+              if FAILED_LOG="$(gh run view "$RUN_ID" --log-failed 2>/dev/null)" &&
+                 printf '%s\\n' "$FAILED_LOG" | python scripts/check_market_bundle_terminal_failure.py "$MARKET_SESSION_DATE"; then
+                echo "MARKET_BUNDLE_TERMINAL_REFERENCE_BLOCKER: exact target=$MARKET_SESSION_DATE sha=$MAIN_SHA run=$RUN_ID; update reference and resume on new SHA."
+                exit 0
+              fi
+            done < <(jq -r --arg sha "$MAIN_SHA" '.[] | select(.headSha == $sha) | .databaseId' <<<"$FAILURES")
+          fi
+
           echo "Complete immutable market bundle missing; dispatching existing publisher."
           gh workflow run publish-market-bundle.yml --ref main \
             -f target_date="$MARKET_SESSION_DATE"
