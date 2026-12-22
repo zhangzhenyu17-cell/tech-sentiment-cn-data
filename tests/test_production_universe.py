@@ -100,3 +100,45 @@ def test_unknown_live_snapshot_change_fails_closed_after_latest_anchor():
             live_symbols=bad_live,
         )
 
+
+def test_q4_anchor_switch_preserves_previous_history_and_live_gate():
+    before_universe, _, before_choice = reconstruct_production_universe(
+        manifest_path=MANIFEST,
+        base_adjustments_path=BASE_ADJUSTMENTS,
+        history_start="2025-08-01",
+        history_end="2026-12-11",
+    )
+    after_universe, _, after_choice = reconstruct_production_universe(
+        manifest_path=MANIFEST,
+        base_adjustments_path=BASE_ADJUSTMENTS,
+        history_start="2025-08-01",
+        history_end="2026-12-22",
+    )
+    assert before_choice.effective_date == pd.Timestamp("2026-09-14")
+    assert after_choice.effective_date == pd.Timestamp("2026-12-14")
+    assert after_choice.anchor_path.name == "kc50_anchor_2026-12-14.csv"
+    assert [p.name for p in after_choice.adjustment_paths] == [
+        "kc50_adjustments_2022_2026.csv",
+        "kc50_adjustments_2026_q3.csv",
+        "kc50_adjustments_2026_q4.csv",
+    ]
+    before = active_symbols_on(before_universe, "2026-12-11")
+    after = active_symbols_on(after_universe, "2026-12-14")
+    assert len(before) == len(after) == 50
+    assert before - after == {"688169", "688213", "688220", "688599", "689009"}
+    assert after - before == {"688172", "688200", "688313", "688783", "688825"}
+    for day in pd.date_range("2025-08-01", "2026-12-11"):
+        assert active_symbols_on(before_universe, day) == active_symbols_on(after_universe, day)
+    assert validate_live_snapshot(
+        manifest_path=MANIFEST, target_date="2026-12-11",
+        active_symbols=before, live_symbols=after,
+    ) == "next_known_anchor"
+    assert validate_live_snapshot(
+        manifest_path=MANIFEST, target_date="2026-12-22",
+        active_symbols=after, live_symbols=after,
+    ) == "active"
+    with pytest.raises(ValueError, match="reference data may be stale"):
+        validate_live_snapshot(
+            manifest_path=MANIFEST, target_date="2026-12-14",
+            active_symbols=after, live_symbols=before,
+        )
